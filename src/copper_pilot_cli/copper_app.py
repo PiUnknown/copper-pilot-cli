@@ -26,6 +26,7 @@ from textual.screen import ModalScreen
 from textual.theme import Theme
 from textual.widgets import Input, Label, OptionList, TextArea
 from textual.widgets.option_list import Option
+from textual.worker import NoActiveWorker, get_current_worker
 
 from copper_pilot_cli import copper_theme
 from copper_pilot_cli import textual_patches as _textual_patches  # noqa: F401
@@ -2063,6 +2064,26 @@ class CopperPilotApp(App[None]):
         await self._activate_approval(mode)
 
     async def action_resume_thread(self) -> None:
+        """Open the previous-chat picker.
+
+        Bindings are awaited on the app message pump. Waiting for the modal
+        there blocks that pump, so the picker appears and then ignores every
+        later key. ``/threads`` already runs inside a worker and can wait.
+        """
+        if isinstance(self.screen, ThreadSelectorScreen):
+            return
+        try:
+            get_current_worker()
+        except NoActiveWorker:
+            self.run_worker(
+                self._resume_selected_thread(),
+                exclusive=True,
+                group="thread-picker",
+            )
+            return
+        await self._resume_selected_thread()
+
+    async def _resume_selected_thread(self) -> None:
         choice = await self._wait_for_modal(
             ThreadSelectorScreen(
                 current_thread=self.thread_id,

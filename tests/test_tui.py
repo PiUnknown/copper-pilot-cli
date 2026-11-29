@@ -371,6 +371,69 @@ async def test_thread_picker_starts_on_list_and_supports_keyboard_selection(
         assert app.thread_id == "resumed-thread"
 
 
+def _two_threads() -> list[dict[str, object]]:
+    return [
+        {
+            "thread_id": "thread",
+            "message_count": 1,
+            "updated_at": "2026-10-14",
+            "initial_prompt": "Current",
+        },
+        {
+            "thread_id": "resumed-thread",
+            "message_count": 2,
+            "updated_at": "2026-10-14",
+            "initial_prompt": "Target",
+        },
+    ]
+
+
+@pytest.mark.asyncio
+async def test_ctrl_r_thread_picker_accepts_keys(tmp_path, monkeypatch) -> None:
+    """Ctrl+R must not await the picker on the app message pump.
+
+    The binding is dispatched by the pump. Awaiting the modal there leaves the
+    picker on screen and drops every later key, including Escape and Enter.
+    """
+
+    async def threads(**_kwargs):
+        return _two_threads()
+
+    monkeypatch.setattr(copper_widgets_module, "list_threads", threads)
+    app = CopperPilotApp(FakeRuntime(), LocalToolBroker(tmp_path), tmp_path, "thread")
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.press("ctrl+r")
+        await _wait_until(
+            pilot,
+            lambda: (
+                isinstance(app.screen, ThreadSelectorScreen)
+                and app.screen.query_one("#threads", OptionList).option_count == 2
+            ),
+        )
+        await pilot.press("escape")
+        await _wait_until(pilot, lambda: not isinstance(app.screen, ThreadSelectorScreen))
+        assert app.thread_id == "thread"
+
+        await pilot.press("ctrl+r")
+        await _wait_until(
+            pilot,
+            lambda: (
+                isinstance(app.screen, ThreadSelectorScreen)
+                and app.screen.query_one("#threads", OptionList).highlighted == 0
+            ),
+        )
+        options = app.screen.query_one("#threads", OptionList)
+        assert options.has_focus
+        await pilot.press("down", "enter")
+        await _wait_until(
+            pilot,
+            lambda: (
+                app.thread_id == "resumed-thread"
+                and not isinstance(app.screen, ThreadSelectorScreen)
+            ),
+        )
+
+
 @pytest.mark.asyncio
 async def test_mode_command_opens_and_resolves_modal_from_input_handler(tmp_path) -> None:
     app = CopperPilotApp(
